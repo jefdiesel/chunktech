@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Homo Ex Machina</title>
+  <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/marked.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --bg-secondary: #161b22;
+      --text: #c9d1d9;
+      --text-muted: #8b949e;
+      --accent: #58a6ff;
+      --border: #30363d;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      line-height: 1.6;
+    }
+
+    .container {
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem;
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 2rem;
+      padding-bottom: 1.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header h1 {
+      font-size: 2.5rem;
+      margin: 0 0 0.5rem 0;
+      font-weight: 600;
+      background: linear-gradient(135deg, #58a6ff 0%, #a371f7 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .header .subtitle {
+      color: var(--text-muted);
+      font-size: 1rem;
+    }
+
+    .header .subtitle a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .header .subtitle a:hover {
+      text-decoration: underline;
+    }
+
+    .content {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2rem;
+    }
+
+    .content h1, .content h2, .content h3 {
+      color: #fff;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.5rem;
+      margin-top: 2rem;
+    }
+
+    .content h1:first-child {
+      margin-top: 0;
+    }
+
+    .content p {
+      margin: 1rem 0;
+      text-align: justify;
+    }
+
+    .content blockquote {
+      border-left: 4px solid var(--accent);
+      margin: 1rem 0;
+      padding: 0.5rem 1rem;
+      color: var(--text-muted);
+      background: rgba(88, 166, 255, 0.05);
+    }
+
+    .content code {
+      background: var(--bg);
+      padding: 0.2rem 0.4rem;
+      border-radius: 4px;
+      font-size: 0.875em;
+    }
+
+    .content pre {
+      background: var(--bg);
+      padding: 1rem;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+
+    .content hr {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 2rem 0;
+    }
+
+    .loading {
+      text-align: center;
+      padding: 4rem 2rem;
+    }
+
+    .loading .spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin: 0 auto 1rem;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .error {
+      background: rgba(248, 81, 73, 0.1);
+      border: 1px solid rgba(248, 81, 73, 0.4);
+      color: #f85149;
+      padding: 1rem 1.25rem;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    .footer {
+      text-align: center;
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.875rem;
+    }
+
+    .footer a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>Homo Ex Machina</h1>
+      <div class="subtitle">by <a href="https://x.com/htltimor" target="_blank">HTL</a></div>
+    </div>
+
+    <div id="app">
+      <div class="loading">
+        <div class="spinner"></div>
+        <div>Loading from blockchain...</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      Powered by <a href="https://github.com" target="_blank">ChunkTech</a> |
+      Data stored on <a href="https://base.org" target="_blank">Base</a>
+    </div>
+  </div>
+
+  <script>
+    const BASE_RPC = 'https://mainnet.base.org';
+    const TX_HASH = '0xac01c454923857fe16a66c7f23bfd11e831f05334f733b9f59a2bb7e99d05f15';
+
+    async function fetchTxData(txHash) {
+      const response = await fetch(BASE_RPC, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_getTransactionByHash',
+          params: [txHash]
+        })
+      });
+
+      const json = await response.json();
+      if (!json.result) throw new Error('Transaction not found');
+      return json.result;
+    }
+
+    function hexToBytes(hex) {
+      const bytes = new Uint8Array((hex.length - 2) / 2);
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = parseInt(hex.slice(2 + i * 2, 4 + i * 2), 16);
+      }
+      return bytes;
+    }
+
+    function decompressGzip(data) {
+      return pako.inflate(data, { to: 'string' });
+    }
+
+    function renderMarkdown(md) {
+      return marked.parse(md);
+    }
+
+    function showError(msg) {
+      document.getElementById('app').innerHTML = `<div class="error">${msg}</div>`;
+    }
+
+    async function main() {
+      const txHash = TX_HASH;
+
+      try {
+        // Fetch transaction
+        const tx = await fetchTxData(txHash);
+
+        // Decompress gzip data
+        const gzipped = hexToBytes(tx.input);
+        const markdown = decompressGzip(gzipped);
+
+        // Render content
+        const html = renderMarkdown(markdown);
+
+        document.getElementById('app').innerHTML = `<div class="content">${html}</div>`;
+      } catch (err) {
+        console.error(err);
+        showError(`Failed to load story: ${err.message}`);
+      }
+    }
+
+    main();
+  </script>
+</body>
+</html>
