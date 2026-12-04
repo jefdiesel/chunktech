@@ -14,6 +14,12 @@ import {
   estimateChunks,
   ChunkTracker,
   MAX_CHUNK_SIZE,
+  SUPPORTED_CHAINS,
+  CHAINS_BY_NAME,
+  CHAINS_BY_ID,
+  getChainName,
+  generateHtmlLoader,
+  generateExtensionLoader,
 } from '../dist/index.js';
 
 // ============================================================================
@@ -219,6 +225,53 @@ runTest('estimateChunks returns correct count', () => {
   assert.strictEqual(estimateChunks(MAX_CHUNK_SIZE), 1);
   assert.strictEqual(estimateChunks(MAX_CHUNK_SIZE + 1), 2);
   assert.strictEqual(estimateChunks(MAX_CHUNK_SIZE * 5), 5);
+});
+
+
+// Chain registry tests
+console.log('\n--- Chains ---');
+
+runTest('Robinhood Chain mainnet and testnet are registered', () => {
+  assert.strictEqual(SUPPORTED_CHAINS.robinhood.id, 4663);
+  assert.strictEqual(SUPPORTED_CHAINS.robinhoodTestnet.id, 46630);
+  assert.strictEqual(CHAINS_BY_NAME.robinhood.id, 4663);
+  assert.strictEqual(CHAINS_BY_ID[46630].name, 'Robinhood Chain Testnet');
+  assert.strictEqual(getChainName(4663), 'Robinhood Chain');
+});
+
+runTest('every SUPPORTED_CHAINS entry has a viem chain with the same id', () => {
+  for (const [name, cfg] of Object.entries(SUPPORTED_CHAINS)) {
+    assert.ok(CHAINS_BY_NAME[name], `missing viem chain for ${name}`);
+    assert.strictEqual(CHAINS_BY_NAME[name].id, cfg.id, name);
+  }
+});
+
+function loaderScript(dataUri) {
+  const html = Buffer.from(dataUri.replace(/^data:text\/html;base64,/, ''), 'base64').toString();
+  return html;
+}
+
+runTest('cross-chain HTML loader carries a Robinhood RPC fallback', () => {
+  const uri = generateHtmlLoader(
+    {
+      version: 1, chunkId: 'ab'.repeat(16), sha256: '00'.repeat(32), size: 1,
+      mimeType: 'text/plain', dataChainId: 4663, dataChain: 'robinhood',
+      totalChunks: 1, dataTxHashes: ['0x' + '11'.repeat(32)], timestamp: 0,
+    },
+    { title: 't', description: '' }
+  );
+  const html = loaderScript(uri);
+  assert.ok(html.includes('"4663":["https://rpc.mainnet.chain.robinhood.com"]'));
+  assert.ok(html.includes('"46630":["https://rpc.testnet.chain.robinhood.com"]'));
+  assert.ok(html.includes('Robinhood Chain'));
+});
+
+runTest('extension loader carries a Robinhood RPC fallback', () => {
+  const html = loaderScript(generateExtensionLoader({
+    version: 1, name: 'x', extVersion: '1.0.0', description: '', developer: '',
+    dataChainId: 4663, dataChain: 'robinhood', timestamp: 0,
+  }));
+  assert.ok(html.includes('FALLBACK_RPC={"4663":["https://rpc.mainnet.chain.robinhood.com"]}'));
 });
 
 // Round-trip test

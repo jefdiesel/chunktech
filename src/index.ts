@@ -1,13 +1,12 @@
 /**
  * ChunkTech - On-chain file storage via chunked transactions
  *
- * Store and retrieve files on EVM chains (Ethereum, Base, Arbitrum)
+ * Store and retrieve files on EVM chains (Ethereum, Base, Arbitrum, Robinhood Chain)
  * using transaction calldata.
  */
 
 import { createPublicClient, http } from 'viem';
 import type { WalletClient, PublicClient, Hash, Chain } from 'viem';
-import { mainnet, base, arbitrum, sepolia, baseSepolia, arbitrumSepolia } from 'viem/chains';
 
 import type {
   ChunkTechConfig,
@@ -25,19 +24,13 @@ import { sendChunks } from './sender.js';
 import { waitForTransactions, TransactionMonitor } from './tracker.js';
 import { assembleFromHashes, StreamingAssembler } from './assembler.js';
 import { encryptForRecipients, decryptForRecipient } from './crypto.js';
+import { CHAINS_BY_ID, CHAINS_BY_NAME } from './chains.js';
 
 // ============================================================================
 // Chain Registry
 // ============================================================================
 
-const CHAINS: Record<number, Chain> = {
-  1: mainnet,
-  8453: base,
-  42161: arbitrum,
-  11155111: sepolia,
-  84532: baseSepolia,
-  421614: arbitrumSepolia,
-};
+const CHAINS = CHAINS_BY_ID;
 
 // ============================================================================
 // ChunkTech Class
@@ -65,7 +58,7 @@ export class ChunkTech {
     if (chainId && CHAINS[chainId]) {
       return CHAINS[chainId];
     }
-    return base; // Default to Base
+    return CHAINS_BY_NAME.base; // Default to Base
   }
 
   /**
@@ -265,6 +258,9 @@ export {
 
 // Constants
 export { MAX_CHUNK_SIZE, CHUNK_PREFIX, CHUNK_ENCRYPTED_PREFIX, SUPPORTED_CHAINS } from './types.js';
+
+// Chain registry
+export { robinhood, robinhoodTestnet, CHAINS_BY_NAME, CHAINS_BY_ID, getChainName } from './chains.js';
 
 // Cross-chain utilities
 export { CrossChainUploader, generateHtmlLoader } from './crosschain.js';

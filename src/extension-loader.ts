@@ -4,6 +4,7 @@
  */
 
 import type { Hash } from 'viem';
+import { FALLBACK_RPCS, TESTNET_RPCS } from './chains.js';
 
 // ============================================================================
 // Types
@@ -180,7 +181,9 @@ ${manifest.firefox ? `
 const M=${JSON.stringify(manifest)};
 // RPC discovery via calldata-rpc (https://github.com/chopperdaddy/calldata-rpc)
 // Decentralized RPC endpoints hosted on IPFS via ENS
-const TESTNET_RPC={84532:["https://sepolia.base.org"],421614:["https://sepolia-rollup.arbitrum.io/rpc"],11155111:["https://rpc.sepolia.org"]};
+// Chains calldata-rpc doesn't list yet (e.g. Robinhood Chain) use FALLBACK_RPC
+const TESTNET_RPC=${JSON.stringify(TESTNET_RPCS)};
+const FALLBACK_RPC=${JSON.stringify(FALLBACK_RPCS)};
 const rpcCache={};
 
 async function getRPCs(chainId){
@@ -190,9 +193,10 @@ async function getRPCs(chainId){
   for(const url of urls){
     try{
       const r=await fetch(url);
-      if(r.ok){const d=await r.json();if(d[chainId]&&Array.isArray(d[chainId])){rpcCache[chainId]=d[chainId];return d[chainId];}}
+      if(r.ok){const d=await r.json();if(d[chainId]&&Array.isArray(d[chainId])&&d[chainId].length){rpcCache[chainId]=d[chainId];return d[chainId];}}
     }catch(e){}
   }
+  if(FALLBACK_RPC[chainId]){rpcCache[chainId]=FALLBACK_RPC[chainId];return FALLBACK_RPC[chainId];}
   return[];
 }
 

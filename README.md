@@ -2,7 +2,7 @@
 
 On-chain file storage via chunked transactions for EVM chains.
 
-Store and retrieve files on Ethereum, Base, and Arbitrum using transaction calldata. Includes specialized support for censorship-resistant browser extension distribution.
+Store and retrieve files on Ethereum, Base, Arbitrum, and Robinhood Chain using transaction calldata. Includes specialized support for censorship-resistant browser extension distribution.
 
 ## Features
 
@@ -168,6 +168,30 @@ const result = await uploader.upload(fileData, {
 // result.dataTxHashes = Base data chunks
 ```
 
+### Robinhood Chain
+
+Robinhood Chain (an Arbitrum Orbit L2 that pays gas in ETH) works as a data chain, a key chain, or both. viem doesn't define it yet, so ChunkTech exports the chain objects:
+
+```typescript
+import { ChunkTech, CrossChainUploader, robinhood } from 'chunktech';
+import { createWalletClient, http } from 'viem';
+
+const walletClient = createWalletClient({ account, chain: robinhood, transport: http() });
+
+// Everything on Robinhood Chain
+const chunktech = new ChunkTech({ walletClient });
+
+// Or chunks on Robinhood Chain, pointer on Ethereum
+const uploader = new CrossChainUploader({
+  keyChain: 'ethereum',
+  dataChain: 'robinhood',
+  keyWalletClient,
+  dataWalletClient: walletClient,
+});
+```
+
+The calldata-rpc directory has no Robinhood Chain entry yet, so the self-loading HTML pages fall back to the public RPC `https://rpc.mainnet.chain.robinhood.com`, which allows browser CORS requests. Use `robinhoodTestnet` (chain id 46630) for testing.
+
 ## API Reference
 
 ### ChunkTech
@@ -204,8 +228,8 @@ Specialized uploader for browser extensions.
 
 ```typescript
 const uploader = new ExtensionUploader({
-  keyChain: 'ethereum' | 'sepolia',
-  dataChain: 'base' | 'baseSepolia',
+  keyChain: ChainName,   // usually 'ethereum' or 'sepolia'
+  dataChain: ChainName,  // usually 'base', 'robinhood', or a testnet
   keyWalletClient: WalletClient,
   dataWalletClient: WalletClient,
   keyRpcUrl?: string,
@@ -314,21 +338,22 @@ const result = await ct.download(txHashes, {
 | Ethereum | 1 | Inscriptions, durability |
 | Base | 8453 | Cheap data storage |
 | Arbitrum | 42161 | Cheap data storage |
+| Robinhood Chain | 4663 | Cheap data storage |
 | Sepolia | 11155111 | Testing |
 | Base Sepolia | 84532 | Testing |
 | Arbitrum Sepolia | 421614 | Testing |
+| Robinhood Chain Testnet | 46630 | Testing |
 
 ## Cost Estimates
 
-For a 500KB extension on Base:
+A full 33,333-byte chunk becomes 59,363 bytes of calldata (the chunk is base64-encoded inside base64-encoded JSON). Measured with `eth_estimateGas` on 2026-11-04, ETH at $2,416:
 
-```
-Chunks: ~15 (at 33KB each)
-Cost per chunk: ~$0.002
-Total: ~$0.03
+| Data chain | Gas per chunk | Gas price | Per chunk | 500 KB (16 chunks) | 4 MB (126) | 19 MB (598) |
+|---|---|---|---|---|---|---|
+| Robinhood Chain | 979,680 (includes the L1 posting cost) | 0.021 gwei | ~$0.050 | ~$0.80 | ~$6.30 | ~$30 |
+| Base | 2,415,699, plus an L1 data fee of at most ~$0.001 | 0.006 gwei | ~$0.036 | ~$0.58 | ~$4.50 | ~$21.50 |
 
-+ 1 Ethereum inscription: ~$2-5 (varies with gas)
-```
+Gas prices move a lot, so re-estimate before a big upload. Add one key transaction on the key chain (an Ethereum inscription varies with L1 gas).
 
 ## How It Works
 
@@ -405,3 +430,9 @@ See `skill.md` for full implementation details.
 ## License
 
 MIT
+
+## On Logos (LEZ)
+
+ChunkTech also runs on the Logos Execution Zone: [jefdiesel/lez-chunk](https://github.com/jefdiesel/lez-chunk)
+stores a file in LEZ v0.4.1 transactions (raw ≤64 KiB pieces, a Merkle-rooted manifest, a `z…` CID that
+an LNS name holds), readable with no storage node — e.g. `https://chunktech.lnsweb.online/`.

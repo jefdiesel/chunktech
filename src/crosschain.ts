@@ -5,7 +5,6 @@
 
 import { createPublicClient, http } from 'viem';
 import type { WalletClient, Hash } from 'viem';
-import { mainnet, base, arbitrum, sepolia, baseSepolia, arbitrumSepolia } from 'viem/chains';
 
 import type {
   ChainName,
@@ -19,19 +18,13 @@ import { SUPPORTED_CHAINS } from './types.js';
 import { chunkData, encodeChunk } from './chunker.js';
 import { sendChunks } from './sender.js';
 import { waitForTransactions } from './tracker.js';
+import { CHAINS_BY_NAME, FALLBACK_RPCS, TESTNET_RPCS, getChainName } from './chains.js';
 
 // ============================================================================
 // Chain Registry
 // ============================================================================
 
-const CHAINS = {
-  ethereum: mainnet,
-  base: base,
-  arbitrum: arbitrum,
-  sepolia: sepolia,
-  baseSepolia: baseSepolia,
-  arbitrumSepolia: arbitrumSepolia,
-};
+const CHAINS = CHAINS_BY_NAME;
 
 // ============================================================================
 // Cross-Chain Uploader
@@ -218,18 +211,20 @@ h1{font-size:1.5rem;margin-bottom:8px;background:linear-gradient(135deg,#667eea,
 const M=${JSON.stringify(manifest)};
 // RPC discovery via calldata-rpc (https://github.com/chopperdaddy/calldata-rpc)
 // Decentralized RPC endpoints hosted on IPFS via ENS
-const TESTNET_RPC={84532:"https://sepolia.base.org",421614:"https://sepolia-rollup.arbitrum.io/rpc"};
+// Chains calldata-rpc doesn't list yet (e.g. Robinhood Chain) use FALLBACK_RPC
+const TESTNET_RPC=${JSON.stringify(TESTNET_RPCS)};
+const FALLBACK_RPC=${JSON.stringify(FALLBACK_RPCS)};
 
 async function getRpcUrls(chainId){
-  if(TESTNET_RPC[chainId])return[TESTNET_RPC[chainId]];
+  if(TESTNET_RPC[chainId])return TESTNET_RPC[chainId];
   const endpoints=["https://rpcs.calldata.eth.limo","https://rpcs.calldata.eth.link"];
   for(const base of endpoints){
     try{
       const r=await fetch(base);
-      if(r.ok){const d=await r.json();if(d[chainId]&&Array.isArray(d[chainId]))return d[chainId];}
+      if(r.ok){const d=await r.json();if(d[chainId]&&Array.isArray(d[chainId])&&d[chainId].length)return d[chainId];}
     }catch(e){}
   }
-  return[];
+  return FALLBACK_RPC[chainId]||[];
 }
 
 async function fetchChunkFromRpc(rpc,hash){
@@ -365,18 +360,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
   return (bytes / 1048576).toFixed(2) + ' MB';
-}
-
-function getChainName(chainId: number): string {
-  const names: Record<number, string> = {
-    1: 'Ethereum',
-    8453: 'Base',
-    42161: 'Arbitrum',
-    11155111: 'Sepolia',
-    84532: 'Base Sepolia',
-    421614: 'Arbitrum Sepolia',
-  };
-  return names[chainId] || `Chain ${chainId}`;
 }
 
 // ============================================================================

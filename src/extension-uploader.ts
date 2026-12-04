@@ -5,7 +5,7 @@
 
 import { createPublicClient, http } from 'viem';
 import type { WalletClient, Hash } from 'viem';
-import { mainnet, base, sepolia, baseSepolia } from 'viem/chains';
+import { CHAINS_BY_NAME } from './chains.js';
 
 import type { ExtensionManifest, ExtensionBuild, ExtensionLoaderOptions } from './extension-loader.js';
 import { generateExtensionLoader } from './extension-loader.js';
@@ -19,14 +19,14 @@ import { SUPPORTED_CHAINS, type ChainName } from './types.js';
 // ============================================================================
 
 export interface ExtensionUploaderConfig {
-  /** Wallet for the inscription (mainnet/sepolia) */
+  /** Wallet for the inscription (usually ethereum/sepolia) */
   keyWalletClient: WalletClient;
-  /** Wallet for data storage (base/baseSepolia) */
+  /** Wallet for data storage (usually base or robinhood, or their testnets) */
   dataWalletClient: WalletClient;
   /** Chain for inscription */
-  keyChain: 'ethereum' | 'sepolia';
+  keyChain: ChainName;
   /** Chain for data */
-  dataChain: 'base' | 'baseSepolia';
+  dataChain: ChainName;
   /** Custom RPC URLs */
   keyRpcUrl?: string;
   dataRpcUrl?: string;
@@ -70,20 +70,15 @@ export type UploadProgressPhase = 'chrome' | 'firefox' | 'inscription';
 // Uploader Class
 // ============================================================================
 
-const CHAINS = {
-  ethereum: mainnet,
-  base: base,
-  sepolia: sepolia,
-  baseSepolia: baseSepolia,
-};
+const CHAINS = CHAINS_BY_NAME;
 
 export class ExtensionUploader {
   private keyWalletClient: WalletClient;
   private dataWalletClient: WalletClient;
   private keyPublicClient: any;
   private dataPublicClient: any;
-  private keyChain: 'ethereum' | 'sepolia';
-  private dataChain: 'base' | 'baseSepolia';
+  private keyChain: ChainName;
+  private dataChain: ChainName;
 
   constructor(config: ExtensionUploaderConfig) {
     this.keyChain = config.keyChain;

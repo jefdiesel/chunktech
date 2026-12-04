@@ -18,9 +18,11 @@ export const SUPPORTED_CHAINS: Record<string, ChainConfig> = {
   ethereum: { id: 1, name: 'Ethereum' },
   base: { id: 8453, name: 'Base' },
   arbitrum: { id: 42161, name: 'Arbitrum One' },
+  robinhood: { id: 4663, name: 'Robinhood Chain' },
   sepolia: { id: 11155111, name: 'Sepolia' },
   baseSepolia: { id: 84532, name: 'Base Sepolia' },
   arbitrumSepolia: { id: 421614, name: 'Arbitrum Sepolia' },
+  robinhoodTestnet: { id: 46630, name: 'Robinhood Chain Testnet' },
 };
 
 // ============================================================================
@@ -197,7 +199,15 @@ export const CHUNK_ENCRYPTED_PREFIX = 'data:chunk-enc,';
 // Cross-Chain Types
 // ============================================================================
 
-export type ChainName = 'ethereum' | 'base' | 'arbitrum' | 'sepolia' | 'baseSepolia' | 'arbitrumSepolia';
+export type ChainName =
+  | 'ethereum'
+  | 'base'
+  | 'arbitrum'
+  | 'robinhood'
+  | 'sepolia'
+  | 'baseSepolia'
+  | 'arbitrumSepolia'
+  | 'robinhoodTestnet';
 
 export interface CrossChainConfig {
   /** Chain for the key/manifest transaction */
