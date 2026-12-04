@@ -23,3 +23,5 @@ npm-debug.log*
 
 # Claude
 .claude/
+logos/target/
+logos/tmp/

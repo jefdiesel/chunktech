@@ -433,6 +433,6 @@ MIT
 
 ## On Logos (LEZ)
 
-ChunkTech also runs on the Logos Execution Zone: [jefdiesel/lez-chunk](https://github.com/jefdiesel/lez-chunk)
-stores a file in LEZ v0.4.1 transactions (raw ≤64 KiB pieces, a Merkle-rooted manifest, a `z…` CID that
-an LNS name holds), readable with no storage node — e.g. `https://chunktech.lnsweb.online/`.
+ChunkTech also runs on the Logos Execution Zone: see [`logos/`](logos/). A file is stored in LEZ v0.4.1
+transactions (raw ≤64 KiB pieces, a Merkle-rooted manifest), addressed by a `z…` CID that an LNS name
+holds, and read back with no storage node — e.g. `https://chunktech.lnsweb.online/`.

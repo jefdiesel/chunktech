@@ -1,0 +1,24 @@
+[package]
+name = "lez_chunk_cli"
+description = "Store a file permanently in LEZ transactions, and read it back"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lezchunk"
+path = "src/main.rs"
+
+[dependencies]
+lez_chunk_core.workspace = true
+lee_core.workspace = true
+lee.workspace = true
+common.workspace = true
+wallet.workspace = true
+sequencer_service_rpc.workspace = true
+borsh.workspace = true
+anyhow = "1.0.98"
+clap = { version = "4.5.42", features = ["derive", "env"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.50", features = ["macros", "rt-multi-thread"] }
