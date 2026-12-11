@@ -1,0 +1,22 @@
+[package]
+name = "lez_chunk_bench"
+description = "Host-only cycle report: runs the old and lean guests in the RISC Zero executor (never proves)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "cycles"
+path = "src/main.rs"
+
+[dependencies]
+lez_chunk_core = { workspace = true, features = ["zstd"] }
+lez_chunk_methods = { path = "../methods" }
+lee_core.workspace = true
+lee.workspace = true
+common.workspace = true
+borsh.workspace = true
+# `client` only: default_executor() runs the guest in the executor through r0vm. No `prove`.
+risc0-zkvm = { workspace = true, features = ["client"] }
+anyhow = "1.0.98"

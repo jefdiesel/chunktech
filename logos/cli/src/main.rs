@@ -26,8 +26,9 @@ use lee_core::{
     execution_state::Authority,
 };
 use lez_chunk_core::{
-    DEFAULT_PIECE_SIZE, FORMAT_VERSION, Instruction, Manifest, PieceData, STORAGE_FEE_FLOOR_PER_BYTE, build_bundle,
-    hex_decode_32, hex_encode, validate_manifest, verify_and_reassemble,
+    DEFAULT_PIECE_SIZE, ENCODING_NONE, ENCODING_ZSTD, Instruction, MAX_PIECE, MAX_PIECE_V1, Manifest, PieceData, Prepared,
+    STORAGE_FEE_FLOOR_PER_BYTE, VERSION_1, VERSION_2, hex_decode_32, hex_encode, prepare, validate_manifest,
+    verify_and_reassemble,
 };
 use sequencer_service_rpc::{RpcClient, SequencerClient, SequencerClientBuilder};
 use wallet::{
@@ -44,6 +45,22 @@ const MIN_GAS_LIMIT: u64 = 30_000;
 const TX_POLL_MAX_BLOCKS: usize = 30;
 /// Sends of one transaction before giving up.
 const SEND_TRIES: usize = 3;
+/// Transaction bytes besides the message (header, fee declaration, Schnorr witness), for fee
+/// estimates: 473 = 66,054 charged bytes − 65,581 message bytes for a 64 KiB piece at nonce 0,
+/// measured with `charged_bytes()` by the bench (`cycles`).
+const TX_OVERHEAD: usize = 473;
+/// `--compress auto` uses zstd only when it makes the file at least this much smaller (percent).
+const AUTO_COMPRESS_MIN_GAIN: usize = 5;
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Compress {
+    /// zstd when it makes the file at least 5% smaller.
+    Auto,
+    /// Always zstd (manifest version 2).
+    On,
+    /// Never: store the file as is.
+    Off,
+}
 
 #[derive(Parser)]
 #[command(name = "lezchunk", version, about = "Store a file permanently in LEZ transactions, and read it back")]
@@ -66,9 +83,12 @@ enum Command {
         /// The account that signs and pays: one this wallet holds.
         #[arg(long)]
         from: String,
-        /// Piece size in bytes (at most 65536).
+        /// Piece size in bytes (at most 458752; above 65536 needs a version 2 manifest).
         #[arg(long, default_value_t = DEFAULT_PIECE_SIZE)]
         piece_size: u32,
+        /// Compress the whole file with zstd before cutting it (manifest version 2).
+        #[arg(long, value_enum, default_value_t = Compress::Auto)]
+        compress: Compress,
         /// MIME type recorded in the manifest.
         #[arg(long, default_value = "application/octet-stream")]
         mime: String,
@@ -92,6 +112,8 @@ enum Command {
         file: PathBuf,
         #[arg(long, default_value_t = DEFAULT_PIECE_SIZE)]
         piece_size: u32,
+        #[arg(long, value_enum, default_value_t = Compress::Auto)]
+        compress: Compress,
     },
 }
 
@@ -108,33 +130,110 @@ fn tx_hash(s: &str) -> Result<HashType> {
     Ok(HashType(hex_decode_32(s.trim().trim_start_matches("0x")).map_err(|e| anyhow!("{s}: {e}"))?))
 }
 
+fn encoding_name(encoding: u8) -> &'static str {
+    match encoding {
+        ENCODING_NONE => "raw",
+        ENCODING_ZSTD => "zstd",
+        _ => "unknown encoding",
+    }
+}
+
+fn describe_encoding(m: &Manifest) -> String {
+    if m.encoding == ENCODING_ZSTD {
+        format!("version {}, zstd: {} bytes stored", m.version, m.total_size)
+    } else {
+        format!("version {}, raw", m.version)
+    }
+}
+
+/// The raw and (when it works) zstd forms of `data`.
+fn candidates(data: &[u8], piece_size: u32) -> Result<(Prepared, Option<Prepared>)> {
+    if piece_size == 0 || piece_size as usize > MAX_PIECE {
+        bail!("--piece-size must be in 1..={MAX_PIECE}");
+    }
+    let raw = prepare(data, piece_size, ENCODING_NONE).map_err(|e| anyhow!(e))?;
+    let zstd = prepare(data, piece_size, ENCODING_ZSTD).ok();
+    Ok((raw, zstd))
+}
+
+fn gain_percent(raw: &Prepared, zstd: &Prepared) -> f64 {
+    100.0 * (1.0 - zstd.bundle.total_size as f64 / raw.bundle.total_size as f64)
+}
+
+fn choose<'a>(compress: Compress, raw: &'a Prepared, zstd: &'a Option<Prepared>) -> &'a Prepared {
+    match (compress, zstd) {
+        (Compress::Off, _) | (_, None) => raw,
+        (Compress::On, Some(z)) => z,
+        (Compress::Auto, Some(z)) => {
+            // At least AUTO_COMPRESS_MIN_GAIN percent smaller.
+            if z.bundle.total_size * 100 <= raw.bundle.total_size * (100 - AUTO_COMPRESS_MIN_GAIN as u64) { z } else { raw }
+        }
+    }
+}
+
+fn describe_choice(compress: Compress, raw: &Prepared, chosen: &Prepared) -> String {
+    let why = match compress {
+        Compress::Auto => format!("auto, on at ≥{AUTO_COMPRESS_MIN_GAIN}% smaller"),
+        Compress::On => "--compress on".into(),
+        Compress::Off => "--compress off".into(),
+    };
+    if chosen.encoding == ENCODING_ZSTD {
+        format!("compressed with zstd, {} → {} bytes, {:.1}% smaller ({why})", raw.bundle.total_size, chosen.bundle.total_size, gain_percent(raw, chosen))
+    } else {
+        format!("not compressed ({why})")
+    }
+}
+
+/// Version 1 when an old reader can read it (raw, pieces ≤ 64 KiB), else version 2.
+fn manifest_version(p: &Prepared) -> u8 {
+    if p.encoding == ENCODING_NONE && p.bundle.piece_size as usize <= MAX_PIECE_V1 { VERSION_1 } else { VERSION_2 }
+}
+
+/// Estimated transaction bytes of all pieces plus the manifest.
+fn tx_bytes_of(p: &Prepared) -> usize {
+    let pieces: usize = p.bundle.pieces.iter().map(|d| 1 + 44 + d.len() + TX_OVERHEAD).sum();
+    pieces + TX_OVERHEAD + 600 + 32 * p.bundle.pieces.len()
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match &cli.command {
-        Command::Put { file, from, piece_size, mime, dry_run, state } => {
+        Command::Put { file, from, piece_size, compress, mime, dry_run, state } => {
             let state = state.clone().unwrap_or_else(|| file.with_extension(format!("{}lezchunk.json", file.extension().map_or(String::new(), |e| format!("{}.", e.to_string_lossy())))));
-            put(&cli, file, account(from)?, *piece_size, mime, *dry_run, &state).await
+            put(&cli, file, account(from)?, *piece_size, *compress, mime, *dry_run, &state).await
         }
         Command::Get { manifest, out } => {
             let (m, bytes) = fetch(&cli, tx_hash(manifest)?).await?;
             std::fs::write(out, &bytes).with_context(|| format!("writing {}", out.display()))?;
-            println!("ok: {} ({} bytes, {} pieces) written to {}", m.filename, bytes.len(), m.total, out.display());
+            println!("ok: {} ({} bytes, {} pieces, {}) written to {}", m.filename, bytes.len(), m.total, describe_encoding(&m), out.display());
             Ok(())
         }
         Command::Verify { manifest } => {
             let (m, bytes) = fetch(&cli, tx_hash(manifest)?).await?;
-            println!("ok: {} ({} bytes, {} pieces), root {}, sha256 {}", m.filename, bytes.len(), m.total, hex_encode(&m.root), hex_encode(&m.file_sha256));
+            println!("ok: {} ({} bytes, {} pieces, {}), root {}, sha256 {}", m.filename, bytes.len(), m.total, describe_encoding(&m), hex_encode(&m.root), hex_encode(&m.file_sha256));
             Ok(())
         }
-        Command::Plan { file, piece_size } => {
+        Command::Plan { file, piece_size, compress } => {
             let data = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-            let b = build_bundle(&data, *piece_size).map_err(|e| anyhow!(e))?;
-            let tx_bytes: usize = b.pieces.iter().map(|p| p.len() + 200).sum::<usize>() + 400 + 32 * b.pieces.len();
-            println!("{} bytes → {} pieces of up to {} bytes", b.total_size, b.total, b.piece_size);
-            println!("root   {}", hex_encode(&b.root));
-            println!("sha256 {}", hex_encode(&b.file_sha256));
-            println!("storage fee floor ≈ {} LEZ ({} transaction bytes × {}), plus execution gas", tx_bytes as u128 * STORAGE_FEE_FLOOR_PER_BYTE, tx_bytes, STORAGE_FEE_FLOOR_PER_BYTE);
+            let (raw, zstd) = candidates(&data, *piece_size)?;
+            let chosen = choose(*compress, &raw, &zstd);
+            for p in std::iter::once(&raw).chain(zstd.as_ref()) {
+                let tx_bytes = tx_bytes_of(p);
+                println!(
+                    "{}: {} bytes stored → {} pieces of up to {} bytes, root {}; storage fee floor ≈ {} LEZ ({} transaction bytes × {}), plus execution gas",
+                    encoding_name(p.encoding),
+                    p.bundle.total_size,
+                    p.bundle.total,
+                    p.bundle.piece_size,
+                    hex_encode(&p.bundle.root),
+                    tx_bytes as u128 * STORAGE_FEE_FLOOR_PER_BYTE,
+                    tx_bytes,
+                    STORAGE_FEE_FLOOR_PER_BYTE
+                );
+            }
+            println!("sha256 {}", hex_encode(&raw.original_sha256));
+            println!("would store: {} (manifest version {})", describe_choice(*compress, &raw, chosen), manifest_version(chosen));
             Ok(())
         }
     }
@@ -298,13 +397,30 @@ async fn send_one(w: &mut WalletCore<SequencerClient>, from: AccountId, program:
     Err(last)
 }
 
-async fn put(cli: &Cli, file: &Path, from: AccountId, piece_size: u32, mime: &str, dry_run: bool, state_path: &Path) -> Result<()> {
+/// Fee estimate for storing `p`: every piece and the manifest, at the current base fees, with
+/// the execution gas of piece 0 (simulated) for each piece.
+async fn estimate(w: &WalletCore<SequencerClient>, from: AccountId, program: &(AccountId, Program), p: &Prepared) -> Result<(u64, u128)> {
+    let first = Instruction::Piece { root: p.bundle.root, index: 0, total: p.bundle.total, data: p.bundle.pieces[0].clone() };
+    let mentions = vec![AccountIdentity::Public(from).select_program_actor_state(program.0)];
+    let cycles = simulate(w, &mentions, &borsh::to_vec(&first)?, program.clone()).await?;
+    let quote = RpcClient::get_fee_state(w.client()).await?;
+    let fee = tx_bytes_of(p) as u128 * u128::from(quote.base_fee_stor)
+        + u128::from(cycles) * u128::from(p.bundle.total + 1) * u128::from(quote.base_fee_exec);
+    Ok((cycles, fee))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn put(cli: &Cli, file: &Path, from: AccountId, piece_size: u32, compress: Compress, mime: &str, dry_run: bool, state_path: &Path) -> Result<()> {
     let program = program_id(cli)?;
     let data = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-    let bundle = build_bundle(&data, piece_size).map_err(|e| anyhow!(e))?;
+    let (raw, zstd) = candidates(&data, piece_size)?;
+    let chosen = choose(compress, &raw, &zstd);
+    let version = manifest_version(chosen);
+    let bundle = &chosen.bundle;
     let root_hex = hex_encode(&bundle.root);
     let filename = file.file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
-    println!("{filename}: {} bytes → {} pieces, root {root_hex}", bundle.total_size, bundle.total);
+    println!("{filename}: {} bytes; {}", data.len(), describe_choice(compress, &raw, chosen));
+    println!("storing {} bytes → {} pieces, root {root_hex}, manifest version {version}", bundle.total_size, bundle.total);
 
     let mut w = open_wallet(&cli.rpc).await?;
     if w.get_account_initial_key(from).is_none() {
@@ -317,20 +433,28 @@ async fn put(cli: &Cli, file: &Path, from: AccountId, piece_size: u32, mime: &st
         .ok_or_else(|| anyhow!("{program} is not a deployed program"))?;
     let program = (program, bytecode);
 
-    if dry_run {
-        let first = Instruction::Piece { root: bundle.root, index: 0, total: bundle.total, data: bundle.pieces[0].clone() };
-        let message = borsh::to_vec(&first)?;
-        let mentions = vec![AccountIdentity::Public(from).select_program_actor_state(program.0)];
-        let cycles = simulate(&w, &mentions, &message, program.clone()).await?;
-        let quote = RpcClient::get_fee_state(w.client()).await?;
+    // Fee estimates for both forms, before anything is sent.
+    for p in std::iter::once(&raw).chain(zstd.as_ref()) {
+        let (cycles, fee) = estimate(&w, from, &program, p).await?;
+        let mark = if std::ptr::eq(p, chosen) { " ← this one" } else { "" };
         println!(
-            "piece 0: {} message bytes, {cycles} cycles; fee ≈ {} storage + {} execution (base fees {} / {})",
-            message.len(),
-            message.len() as u128 * u128::from(quote.base_fee_stor),
-            u128::from(cycles) * u128::from(quote.base_fee_exec),
-            quote.base_fee_stor,
-            quote.base_fee_exec
+            "fee estimate, {}: {} pieces, ≈ {fee} LEZ ({cycles} cycles for piece 0){mark}",
+            encoding_name(p.encoding),
+            p.bundle.total
         );
+    }
+
+    // Pre-flight the manifest, so a program that refuses it (e.g. an older one without version 2
+    // or bigger pieces) is found before any piece is paid for.
+    let probe = chosen
+        .manifest(version, filename.clone(), mime.into(), vec![[0; 32]; bundle.total as usize])
+        .map_err(|e| anyhow!("manifest: {e}"))?;
+    let mentions = vec![AccountIdentity::Public(from).select_program_actor_state(program.0)];
+    simulate(&w, &mentions, &borsh::to_vec(&Instruction::Manifest(probe))?, program.clone())
+        .await
+        .context("the program refuses this manifest (an older lez-chunk program takes only version 1 with pieces ≤ 65536 bytes); nothing sent")?;
+
+    if dry_run {
         println!("dry run: nothing sent");
         return Ok(());
     }
@@ -352,17 +476,7 @@ async fn put(cli: &Cli, file: &Path, from: AccountId, piece_size: u32, mime: &st
     let piece_txs = (0..bundle.total)
         .map(|i| tx_hash(&state.sent[&i]).map(|h| h.0))
         .collect::<Result<Vec<_>>>()?;
-    let manifest = Manifest {
-        version: FORMAT_VERSION,
-        root: bundle.root,
-        total_size: bundle.total_size,
-        piece_size: bundle.piece_size,
-        total: bundle.total,
-        file_sha256: bundle.file_sha256,
-        filename,
-        mime: mime.into(),
-        piece_txs,
-    };
+    let manifest: Manifest = chosen.manifest(version, filename, mime.into(), piece_txs).map_err(|e| anyhow!("manifest: {e}"))?;
     validate_manifest(&manifest).map_err(|e| anyhow!("manifest: {e}"))?;
     let manifest_hash = if let Some(h) = &state.manifest {
         println!("manifest: already in {h}");

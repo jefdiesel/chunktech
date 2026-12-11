@@ -1,0 +1,11 @@
+[package]
+name = "lez_chunk_old"
+description = "Bench only: the lez-chunk program with LEZ's stock entry point (run_actor_with), to compare cycles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lez_chunk_core.workspace = true
+lee_core.workspace = true
+risc0-zkvm.workspace = true

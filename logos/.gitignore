@@ -2,3 +2,6 @@
 **/*.rs.bk
 *.lezchunk.json
 *.bin
+ref-lez-0.4.1/
+build.log
+bench.txt

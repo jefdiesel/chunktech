@@ -36,9 +36,10 @@ Python implementation, `logos/tools/gen_vectors.py`).
   SHA-256, filename, mime, piece tx hashes) is sent last.
 - Address: a CID, `z` + base58btc(varint 1 ‖ varint 0x300c01 ‖ 0x12 ‖ 0x20 ‖ manifest tx hash).
   `logos/tools/cid.py` converts. An LNS name points at a file with its `cid` record.
-- Program on the LEZ testnet: `G6P3usoP91WiTi8ZnvtMLfPgayK5z8wCtoXqC4uJmCHE` (upgradeable; raw entry:
-  it checks the piece header without copying the data and keeps no state, so the bytes live only in the
-  transaction).
+- Programs on the LEZ testnet (both upgradeable; both check the piece header without copying the data
+  and keep no state, so the bytes live only in the transaction): version 2
+  `Gh1qTEPBjXcSTrWFuyG5vH3WqtKYesMCHoALGCjKCRVb` (lean entry, zstd, pieces up to 448 KiB; uploads go
+  here) and version 1 `G6P3usoP91WiTi8ZnvtMLfPgayK5z8wCtoXqC4uJmCHE` (still read). Readers accept both.
 - Layout: `core/` (all logic, host-testable; `handle_raw` is the program entry), `methods/guest/` (the
   RISC Zero guest, one line), `methods/` (build), `cli/` (`lezchunk plan|put|get|verify`), `site/` (the
   chunktech demo page).

@@ -10,7 +10,7 @@ name = "lezchunk"
 path = "src/main.rs"
 
 [dependencies]
-lez_chunk_core.workspace = true
+lez_chunk_core = { workspace = true, features = ["zstd"] }
 lee_core.workspace = true
 lee.workspace = true
 common.workspace = true
